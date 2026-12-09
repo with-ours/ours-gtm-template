@@ -1211,12 +1211,10 @@ const onInjectFailure = () => {
 // Handle install
 const onInstall = () => {
   let options = {};
-  if (data.track_web_events) {
-    options.track_web_events = data.track_web_events;
-  }
-  if (data.enhanced_web_events) {
-    options.enhanced_web_events = data.enhanced_web_events;
-  }
+  // Both checkboxes default to checked. A tag saved before the default existed has no value,
+  // and the GTM UI still shows it checked, so treat a missing value as checked too.
+  options.track_web_events = data.track_web_events !== false;
+  options.enhanced_web_events = data.enhanced_web_events !== false;
   if (data.advanced_force_ipv4) {
     options.force_ipv4 = data.advanced_force_ipv4;
   }
@@ -1592,6 +1590,47 @@ scenarios:
 
     assertApi('gtmOnFailure').wasCalled();
     assertApi('gtmOnSuccess').wasNotCalled();
+- name: Install defaults web events on when the checkboxes were never saved
+  code: |-
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: true
+    });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Install keeps web events off when the checkboxes are unchecked
+  code: |-
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({
+      token: "test_token_12345",
+      type: "install",
+      track_web_events: false,
+      enhanced_web_events: false
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: false,
+      enhanced_web_events: false
+    });
+- name: Install passes checked web events through
+  code: |-
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({
+      token: "test_token_12345",
+      type: "install",
+      track_web_events: true,
+      enhanced_web_events: false
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: false
+    });
 
 
 ___NOTES___
