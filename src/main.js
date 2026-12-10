@@ -176,6 +176,8 @@ const onInstall = () => {
 
   callInWindow('ours', 'init', data.token, options);
   const items = getFromTemplateStorage() || [];
+  // Clear before replaying so a second Install on the page doesn't send these calls again.
+  templateStorage.removeItem('queued');
   items.forEach((item) => {
     callInWindow('ours', item[0], item[1], item[2], item[3], item[4]);
   });
@@ -276,7 +278,7 @@ const onUpdateDefaultUserCustomProperties = () => {
       callInWindow('ours', 'updateDefaultUserCustomProperties', properties);
     }
   } else {
-    storeInTemplateStorage(['updateDefaultUserCustomProperties', properties]);
+    if (properties) storeInTemplateStorage(['updateDefaultUserCustomProperties', properties]);
   }
   data.gtmOnSuccess();
 };
@@ -289,7 +291,7 @@ const onUpdateDefaultUserConsentProperties = () => {
       callInWindow('ours', 'updateDefaultUserConsentProperties', properties);
     }
   } else {
-    storeInTemplateStorage(['updateDefaultUserConsentProperties', properties]);
+    if (properties) storeInTemplateStorage(['updateDefaultUserConsentProperties', properties]);
   }
   data.gtmOnSuccess();
 };
