@@ -1283,6 +1283,8 @@ const onInstall = () => {
 
   callInWindow('ours', 'init', data.token, options);
   const items = getFromTemplateStorage() || [];
+  // Clear before replaying so a second Install on the page doesn't send these calls again.
+  templateStorage.removeItem('queued');
   items.forEach((item) => {
     callInWindow('ours', item[0], item[1], item[2], item[3], item[4]);
   });
@@ -1383,7 +1385,7 @@ const onUpdateDefaultUserCustomProperties = () => {
       callInWindow('ours', 'updateDefaultUserCustomProperties', properties);
     }
   } else {
-    storeInTemplateStorage(['updateDefaultUserCustomProperties', properties]);
+    if (properties) storeInTemplateStorage(['updateDefaultUserCustomProperties', properties]);
   }
   data.gtmOnSuccess();
 };
@@ -1396,7 +1398,7 @@ const onUpdateDefaultUserConsentProperties = () => {
       callInWindow('ours', 'updateDefaultUserConsentProperties', properties);
     }
   } else {
-    storeInTemplateStorage(['updateDefaultUserConsentProperties', properties]);
+    if (properties) storeInTemplateStorage(['updateDefaultUserConsentProperties', properties]);
   }
   data.gtmOnSuccess();
 };
@@ -1631,6 +1633,274 @@ scenarios:
       track_web_events: true,
       enhanced_web_events: false
     });
+- name: Install injects main.js from the CDN with the cache token
+  code: |-
+    let injected;
+    mock('injectScript', (url, onSuccess, onFailure, cacheToken) => {
+      injected = { url: url, cacheToken: cacheToken };
+      onSuccess();
+    });
+
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertThat(injected).isEqualTo({
+      url: 'https://cdn.oursprivacy.com/main.js',
+      cacheToken: 'ours-cache-token'
+    });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Install fails the tag and skips init when main.js fails to load
+  code: |-
+    mock('injectScript', (url, onSuccess, onFailure) => onFailure());
+
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertApi('gtmOnFailure').wasCalled();
+    assertApi('gtmOnSuccess').wasNotCalled();
+    assertApi('callInWindow').wasNotCalled();
+- name: Install calls init without injecting when the SDK is already on the page
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({ token: "test_token_12345", type: "install", track_web_events: true, enhanced_web_events: true });
+
+    assertApi('injectScript').wasNotCalled();
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: true
+    });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Install passes every advanced option to init
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      token: "test_token_12345",
+      type: "install",
+      track_web_events: true,
+      enhanced_web_events: true,
+      advanced_force_ipv4: true,
+      advanced_custom_domain: 'https://data.example.com',
+      advanced_custom_domain_ipv4: 'https://ipv4.example.com',
+      advanced_user_id_override: 'user-1',
+      advanced_device_id_cookie_name: 'my_device_id',
+      advanced_sdk_data_cookie_name: 'my_sdk_data',
+      advanced_session_replay_token: 'replay_token',
+      advanced_session_replay_block_selector: '.block',
+      advanced_session_replay_ignore_selector: '.ignore',
+      advanced_session_replay_mask_text_selector: '.mask',
+      advanced_session_replay_mask_all_text: true,
+      advanced_session_replay_exclude_paths: [{ path: '/checkout' }, { path: '' }],
+      advanced_experimentation_token: 'experiment_token',
+      advanced_bot_detection: true,
+      advanced_url_query_params_blocklist: [{ param: 'email' }, { param: '' }]
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: true,
+      force_ipv4: true,
+      custom_domain: 'https://data.example.com',
+      custom_domain_ipv4: 'https://ipv4.example.com',
+      user_id: 'user-1',
+      cookie_names: { device_id: 'my_device_id', sdk_data: 'my_sdk_data' },
+      session_replay: {
+        token: 'replay_token',
+        block_selector: '.block',
+        ignore_selector: '.ignore',
+        mask_text_selector: '.mask',
+        mask_all_text: true,
+        excludePaths: ['/checkout']
+      },
+      experimentation: { token: 'experiment_token' },
+      bot_detection: true,
+      url_query_params_blocklist: ['email']
+    });
+- name: Install drops session replay settings without a replay token
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      token: "test_token_12345",
+      type: "install",
+      track_web_events: true,
+      enhanced_web_events: true,
+      advanced_session_replay_block_selector: '.block',
+      advanced_session_replay_exclude_paths: [{ path: '/checkout' }]
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: true
+    });
+- name: Install sends default properties, with table rows overriding the object variable
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      token: "test_token_12345",
+      type: "install",
+      track_web_events: true,
+      enhanced_web_events: true,
+      default_event_properties: [{ property: 'site', value: 'store' }, { property: 'tier', value: '2' }],
+      default_event_properties_object: { site: 'blog', nested: { a: 1 } },
+      default_user_custom_properties: [{ property: 'beta', value: 'true' }],
+      default_user_consent_properties: [{ property: 'analytics', value: 'false' }]
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'init', 'test_token_12345', {
+      track_web_events: true,
+      enhanced_web_events: true,
+      default_event_properties: { site: 'store', tier: 2, nested: { a: 1 } },
+      default_user_custom_properties: { beta: true },
+      default_user_consent_properties: { analytics: false }
+    });
+- name: Install replays calls queued before the SDK loaded, in order
+  code: |-
+    const calls = [];
+    mock('callInWindow', (key, method, arg) => {
+      calls.push([method, arg]);
+    });
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({ type: "identify", identify_userProperties: [{ property: 'email', value: 'a@example.com' }] });
+    runCode({ type: "track", track_eventName: 'signup' });
+    runCode({ type: "reset", reset_nextVisitorId: 'next-visitor' });
+    assertThat(calls).isEmpty();
+
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertThat(calls).isEqualTo([
+      ['init', 'test_token_12345'],
+      ['identify', { email: 'a@example.com' }],
+      ['track', 'signup'],
+      ['reset', 'next-visitor']
+    ]);
+- name: A second Install does not replay queued calls again
+  code: |-
+    const calls = [];
+    mock('callInWindow', (key, method, arg) => {
+      calls.push([method, arg]);
+    });
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({ type: "track", track_eventName: 'signup' });
+    runCode({ token: "test_token_12345", type: "install" });
+    mock('copyFromWindow', () => true);
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertThat(calls.filter((c) => c[0] === 'track')).hasLength(1);
+- name: Track before the SDK loads queues the call and reports success
+  code: |-
+    runCode({ type: "track", track_eventName: 'signup' });
+
+    assertApi('callInWindow').wasNotCalled();
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Track normalizes tables and nests consent and custom user properties
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      type: "track",
+      track_eventName: 'purchase',
+      track_eventProperties: [
+        { property: 'value', value: '42.5' },
+        { property: 'currency', value: 'USD' },
+        { property: 'is_first', value: 'true' },
+        { property: 'coupon', value: 'null' }
+      ],
+      track_eventPropertiesObject: { currency: 'EUR', items: { count: 2 } },
+      track_userProperties: [{ property: 'phone_number', value: '+15551234567' }],
+      track_userProperties_consent: [{ property: 'marketing', value: 'false' }],
+      track_userProperties_custom_properties: [{ property: 'plan', value: 'pro' }],
+      track_defaultProperties: [{ property: 'title', value: 'Checkout', behavior: 'override' }],
+      track_distinctId: 'order-123'
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'track', 'purchase',
+      { value: 42.5, currency: 'USD', is_first: true, coupon: null, items: { count: 2 }, $distinct_id: 'order-123' },
+      { phone_number: '+15551234567', consent: { marketing: false }, custom_properties: { plan: 'pro' } },
+      { title: { value: 'Checkout', behavior: 'override' } }
+    );
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Identify nests consent and custom user properties
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      type: "identify",
+      identify_userProperties: [{ property: 'email', value: 'a@example.com' }],
+      identify_userProperties_consent: [{ property: 'marketing', value: 'true' }],
+      identify_userProperties_custom_properties: [{ property: 'plan', value: 'pro' }]
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'identify', {
+      email: 'a@example.com',
+      consent: { marketing: true },
+      custom_properties: { plan: 'pro' }
+    });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Reset passes the next visitor ID
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({ type: "reset", reset_nextVisitorId: 'next-visitor' });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'reset', 'next-visitor');
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Update default event properties merges the table over the object variable
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      type: "updateDefaultEventProperties",
+      updateDefaultEventProperties_properties: [{ property: 'section', value: 'pricing' }],
+      updateDefaultEventProperties_propertiesObject: { section: 'home', ab: { variant: 'b' } }
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'updateDefaultEventProperties', {
+      section: 'pricing',
+      ab: { variant: 'b' }
+    });
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Update default user custom and consent properties pass their tables
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({
+      type: "updateDefaultUserCustomProperties",
+      updateDefaultUserCustomProperties_properties: [{ property: 'plan', value: 'pro' }]
+    });
+    runCode({
+      type: "updateDefaultUserConsentProperties",
+      updateDefaultUserConsentProperties_properties: [{ property: 'analytics', value: 'true' }]
+    });
+
+    assertApi('callInWindow').wasCalledWith('ours', 'updateDefaultUserCustomProperties', { plan: 'pro' });
+    assertApi('callInWindow').wasCalledWith('ours', 'updateDefaultUserConsentProperties', { analytics: true });
+- name: Empty default property updates call nothing and still report success
+  code: |-
+    mock('copyFromWindow', () => true);
+
+    runCode({ type: "updateDefaultEventProperties" });
+    runCode({ type: "updateDefaultUserCustomProperties" });
+    runCode({ type: "updateDefaultUserConsentProperties", updateDefaultUserConsentProperties_properties: [] });
+
+    assertApi('callInWindow').wasNotCalled();
+    assertApi('gtmOnSuccess').wasCalled();
+- name: Empty default property updates before the SDK loads queue nothing
+  code: |-
+    const calls = [];
+    mock('callInWindow', (key, method, arg) => {
+      calls.push([method, arg]);
+    });
+    mock('injectScript', (url, onSuccess) => onSuccess());
+
+    runCode({ type: "updateDefaultEventProperties" });
+    runCode({ type: "updateDefaultUserCustomProperties" });
+    runCode({ type: "updateDefaultUserConsentProperties", updateDefaultUserConsentProperties_properties: [] });
+    runCode({ token: "test_token_12345", type: "install" });
+
+    assertThat(calls).isEqualTo([['init', 'test_token_12345']]);
 
 
 ___NOTES___
