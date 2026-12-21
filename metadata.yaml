@@ -1,6 +1,8 @@
 homepage: "https://oursprivacy.com/"
 documentation: "https://docs.oursprivacy.com/docs/overview"
 versions:
+  - sha: 51dd0cf974cdbf81b21a35f9706b82df0b46b4d7
+    changeNotes: Replay queued calls once when a page has more than one Install tag, and skip empty default user custom and consent property updates.
   - sha: 076d1db85bbe5da387d4f8317079eb983a686976
     changeNotes: Treat unsaved Track Web Events and Enhance Web Events checkboxes as checked, matching the editor.
   - sha: 701bcd070809a22dbc044544dec337e9bf00ab30
